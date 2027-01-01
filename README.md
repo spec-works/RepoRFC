@@ -42,6 +42,10 @@ Set up RepoRFC in this repository.
 The `reporfc` skill can also draft, review, publish, replace, or retire an RFC,
 and update the required registry and conformance checks together.
 
+Pull-request CI should invoke the validator with the base branch, such as
+`python tools/validate_rfcs.py --base-ref origin/main`, so edits or deletions to
+published RFCs are rejected automatically.
+
 ## Package
 
 ```text

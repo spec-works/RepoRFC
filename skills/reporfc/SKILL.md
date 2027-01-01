@@ -59,6 +59,12 @@ run `python tools/validate_rfcs.py` when the registry or an RFC changes. Require
 review from the repository's designated publication owners; use CODEOWNERS when
 the repository supports it.
 
+For pull-request CI, pass the base commit or base branch as `--base-ref`, for
+example `python tools/validate_rfcs.py --base-ref origin/main`. This rejects
+modifications, renames, and deletions of existing published RFCs and errata;
+adding a newly published RFC is allowed. Check out enough Git history for the
+merge-base comparison to work.
+
 Empty directories are not artifacts that need placeholders. Existing published
 RFCs are never rewritten during installation.
 
@@ -180,9 +186,11 @@ python tools/validate_rfcs.py
 ```
 
 The validator must pass before review. It checks registry uniqueness, known
-statuses, local document links, checksums, draft numbering, published immutability
-metadata, and RFC-number uniqueness. Also inspect representative HTML as a local
-document: links, fragments, headings, and narrow-screen readability must work.
+statuses, local document links, orphan documents, checksums, draft numbering,
+published immutability metadata, and RFC-number uniqueness. With `--base-ref`,
+it also rejects post-publication edits and deletions. Also inspect
+representative HTML as a local document: links, fragments, headings, and
+narrow-screen readability must work.
 
 Summarize the affected RFCs, registry changes, validation results, and any
 unresolved governance or evidence gap. Do not claim compatibility, conformance,

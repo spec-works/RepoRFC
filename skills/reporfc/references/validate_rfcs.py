@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import re
+import subprocess
 import sys
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -58,7 +60,7 @@ class Problem:
 ROOT = Path(__file__).resolve().parent.parent
 REGISTRY = ROOT / "rfcs" / "index.html"
 PUBLISHED_STATUSES = {"published", "superseded", "withdrawn"}
-ALLOWED_STATUSES = {"draft", *PUBLISHED_STATUSES}
+ALLOWED_STATUSES = {"draft", "erratum", *PUBLISHED_STATUSES}
 RFC_NUMBER = re.compile(r"\bRFC-(\d{4})\b")
 STABLE_DRAFT = re.compile(r"^draft-[a-z0-9]+(?:-[a-z0-9]+)*$")
 
@@ -78,8 +80,41 @@ def parse(path: Path) -> RFCParser:
     return parser
 
 
-def validate() -> list[Problem]:
+def validate_immutability(base_ref: str | None) -> list[Problem]:
+    if not base_ref:
+        return []
+    result = subprocess.run(
+        [
+            "git",
+            "diff",
+            "--name-status",
+            f"{base_ref}...HEAD",
+            "--",
+            "rfcs/published",
+            "rfcs/errata",
+        ],
+        cwd=ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        return [Problem(f"Unable to compare publication history: {result.stderr.strip()}")]
+
     problems: list[Problem] = []
+    for line in result.stdout.splitlines():
+        status, path = line.split("\t", 1)
+        if status == "A":
+            continue
+        problems.append(
+            Problem(f"Existing published content cannot be changed: {status} {path}")
+        )
+    return problems
+
+
+def validate(base_ref: str | None = None) -> list[Problem]:
+    problems: list[Problem] = []
+    problems.extend(validate_immutability(base_ref))
     if not REGISTRY.is_file():
         return [Problem(f"Missing registry: {REGISTRY}")]
 
@@ -148,8 +183,21 @@ def validate() -> list[Problem]:
                 problems.append(
                     Problem(f"{entry_id}: published RFC has no registry link.")
                 )
+        elif status == "erratum":
+            if not re.fullmatch(
+                r"rfc-\d{4}-erratum-\d{4}", entry_id
+            ) or target.name != f"{entry_id}.html":
+                problems.append(
+                    Problem(f"{entry_id}: erratum ID and path do not agree.")
+                )
+            checksum = entry.get("data-sha256", "")
+            actual = hashlib.sha256(target.read_bytes()).hexdigest()
+            if checksum.lower() != actual:
+                problems.append(
+                    Problem(f"{entry_id}: checksum is stale; expected {actual}.")
+                )
 
-        for number in matches:
+        for number in (matches if status != "erratum" else ()):
             if number in numbers and numbers[number] != entry_id:
                 problems.append(
                     Problem(
@@ -158,6 +206,19 @@ def validate() -> list[Problem]:
                     )
                 )
             numbers[number] = entry_id
+
+    for directory in ("drafts", "published", "errata"):
+        container = REGISTRY.parent / directory
+        if not container.exists():
+            continue
+        for path in container.rglob("*.html"):
+            if path.resolve() not in documents:
+                problems.append(
+            Problem(
+                f"Orphan RFC file is not registered: "
+                f"{path.relative_to(ROOT)}"
+            )
+                )
 
     for base, hrefs in ((REGISTRY.parent, registry.hrefs),):
         for href in hrefs:
@@ -180,7 +241,13 @@ def validate() -> list[Problem]:
 
 
 if __name__ == "__main__":
-    failures = validate()
+    arguments = argparse.ArgumentParser()
+    arguments.add_argument(
+        "--base-ref",
+        help="Git ref whose merge base is used to reject edits to published content.",
+    )
+    options = arguments.parse_args()
+    failures = validate(options.base_ref)
     if failures:
         for failure in failures:
             print(f"ERROR: {failure.message}", file=sys.stderr)
